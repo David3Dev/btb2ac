@@ -23,11 +23,6 @@ Double-click **`BTB2AC.pyw`** (or run `pythonw BTB2AC.pyw`). Choose the BTB expo
 choose where the track folder should be created, press **Convert**. It uses the native Windows controls (tkinter/ttk - no extra packages)
 and runs the conversion in the background; the log shows the same report as the command line.
 
-## Building an .exe later (not done yet)
-PyInstaller cannot cross-build, so this has to run on Windows: `pip install pyinstaller`, then
-`pyinstaller --windowed --name BTB2AC BTB2AC.pyw` (add `--onefile` for a single file). Untested so far.
-Unsigned PyInstaller .exe files are often flagged by antivirus heuristics; the folder build (without `--onefile`) is the safer choice.
-
 ## Track details tab
 The second tab edits `ui/ui_track.json` and the images: display name, author, description, tags, country, city, latitude/longitude,
 direction, length, width, pit boxes, preview image and outline image (PNG). Empty length/width/direction/pit boxes are measured from the AI line;
