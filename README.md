@@ -45,14 +45,3 @@ without images, an outline and a preview are generated from the AI line.
 1. **AI line** - not generated. Record it in-game with AC's built-in AI-line recorder (AC Mods forum: "how can i make AI path"). Without it you can still drive Practice/Hotlap.
 2. Checking / tuning `data/surfaces.ini` (grip values, sounds) and the look of materials (everything uses `ksPerPixel`, no bump/specular maps yet).
 3. Optional extras: cameras, sectors (`sections.ini`), pit-lane surface, map.png.
-
-## Assumptions made from the sample (please report anything that looks wrong)
-* GMT layout reverse-engineered from BTB output (offsets are relative to byte 4; mesh blocks 132 bytes; streams: pos/normal/colour + 4 UV sets).
-* rF1 material flags `0x20` / `0x800` are treated as "may use alpha / two-sided"; whether a material is cut-out, blended or opaque is decided from the real alpha channel of its DDS texture (inferred, not documented).
-* Collision: only instances flagged `CollTarget` (walls, barriers, objc_) or `HATTarget` (ground) become physical, exactly like in rFactor. BTB's wall meshes are single-sided and about half of them face away from the track (rFactor collides on both sides, AC only on the facing side), so by default each wall mesh is flipped to face the nearest driving line (`--walls face`; `double` adds reversed copies, `none` leaves them as exported). Near-vertical faces of driveable objects (kerbs, sidewalks) become WALL while their tops stay driveable (`--keep-steep-ground` turns this off).
-* Spawn nodes: local Y up, local Z along the start direction (per AC Mods forum). The AIW yaw sign is checked against the racing line (waypoint branch 0 only - the AIW also contains pit-lane, grid and pit-box points). `AC_HOTLAP_START_0` is placed 30 m before the finish line.
-* AC KN5 v5 layout follows the open-source Blender exporter (moppius/blender-assetto-corsa-tools, GPL-3.0).
-* Not handled: animated/moveable objects, sky, RBR/Racer/DirectX exports, lights, cameras.
-
-## If AC does not load the track
-Send `Documents\Assetto Corsa\logs\log.txt` (and Content Manager's error text) - spawn-point problems and surface-key problems are the usual suspects.
