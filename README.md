@@ -3,10 +3,6 @@
 Converts the **rFactor-tab** export of Bob's Track Builder (BTB) into a ready-to-test Assetto Corsa (AC1) track folder.
 Pure Python 3.8+, **no extra packages, no Blender, no ksEditor** - the KN5 is written directly.
 
-```
-python btb2ac.py "E:\Documenti\btb exports\MottaVisconti.zip" --verify
-python btb2ac.py "E:\Documenti\btb exports\rFactorExport" --name mottavisconti --title "Motta Visconti" --author you
-```
 Input: the export folder (or a .zip of it) containing `GameData\Locations\<track>\<layout>\*.scn/.gmt/.aiw/.tdf/.gdb` + textures.
 Output (default `.\ac_tracks\<name>\`): copy that folder to `...\steamapps\common\assettocorsa\content\tracks\` (keep the folder name = kn5 name).
 
