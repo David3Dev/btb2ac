@@ -27,10 +27,6 @@ Output (default `.\ac_tracks\<name>\`): copy that folder to `...\steamapps\commo
 | `--no-cameras`, `--camera-height` | skip the trackside cameras / raise them by N metres |
 | `--verify` | re-reads the written KN5 and checks its structure |
 
-## GUI
-Double-click **`BTB2AC.pyw`** (or run `pythonw BTB2AC.pyw`). Choose the BTB export folder or .zip, check the track ID / display name,
-choose where the track folder should be created, press **Convert**. It uses the native Windows controls (tkinter/ttk - no extra packages)
-and runs the conversion in the background; the log shows the same report as the command line.
 
 ## Track details tab
 The second tab edits `ui/ui_track.json` and the images: display name, author, description, tags, country, city, latitude/longitude,
@@ -42,7 +38,7 @@ The rFactor `.cam` file is converted to `data/cameras.ini` (one camera set, "TV 
 `StaticCam` -> a fixed camera (`IS_FIXED=1`) with its aim taken from the rFactor orientation; `Fov` -> `MIN_FOV`/`MAX_FOV`.
 `IN_POINT`/`OUT_POINT` (0..1 along the AI line, finish line = 0) are derived from each camera's activation location and radius along the AIW racing line and
 joined into one continuous series. **AC only switches track cameras when the track has an AI line** (record it in-game), and the points assume the AI line starts at
-the finish line. `--camera-height` raises all cameras, `--no-cameras` skips them. BTB writes its camera heights *below* the ground (every camera of the sample export was 0.4-10 m underground), so cameras below the surface are lifted to ground + |y| (at least 1.5 m) and their pitch is mirrored; `--keep-camera-heights` turns this off. Orientation and FOV conventions are inferred from the ISI/Studio 397 camera docs, not tested in AC.
+the finish line. `--camera-height` raises all cameras, `--no-cameras` skips them. BTB writes its camera heights *below* the ground (every camera of the sample export was 0.4-10 m underground), so cameras below the surface are lifted to ground + |y| (at least 1.5 m) and their pitch is mirrored; `--keep-camera-heights` turns this off. Orientation and FOV conventions are inferred from the ISI/Studio 397 camera docs.
 
 ## AI lines and pit lane
 `ai/fast_lane.ai` (and a copy as `data/ideal_line.ai`) is generated from the AIW racing line (branch 0): Catmull-Rom smoothed, resampled every 2.5 m, starting at the
