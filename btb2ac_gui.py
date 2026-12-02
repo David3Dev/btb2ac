@@ -11,7 +11,8 @@ import btb2ac
 APP_TITLE = 'BTB to Assetto Corsa Converter'
 HINT = 'Select the folder (or .zip) that Bob\'s Track Builder exported from its rFactor tab.'
 DOUBLE_SIDED = [('Alpha-tested materials only (recommended)', 'alpha'), ('All two-sided materials', 'all'), ('None', 'none')]
-WALLS = [('Face the track, single-sided (recommended)', 'face'), ('Double-sided (both faces)', 'double'), ('As exported', 'none')]
+WALLS = [('Simplified invisible collision walls (recommended)', 'proxy'), ('Use the objects themselves, flipped to face the track', 'face'),
+         ('Use the objects themselves, double-sided', 'double'), ('Use the objects themselves, as exported', 'none')]
 RUN_CHOICES = ['Automatic', 'Clockwise', 'Anti-clockwise']
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
@@ -39,13 +40,13 @@ class App(ttk.Frame):
         v = self.v = {k: tk.StringVar() for k in keys}
         v['spawn'] = tk.StringVar(value='1.0'); v['hotlap'] = tk.StringVar(value='30'); v['dbl'] = tk.StringVar(value=DOUBLE_SIDED[0][0])
         v['run'] = tk.StringVar(value=RUN_CHOICES[0]); v['tags'].set('circuit')
-        v['walls'] = tk.StringVar(value=WALLS[0][0]); v['steep'] = tk.BooleanVar(value=True); v['verify'] = tk.BooleanVar(value=True)
+        v['walls'] = tk.StringVar(value=WALLS[0][0]); v['range'] = tk.StringVar(value='120'); v['steep'] = tk.BooleanVar(value=False); v['cams'] = tk.BooleanVar(value=True); v['ai'] = tk.BooleanVar(value=True); v['aisp'] = tk.StringVar(value='2.5'); v['pit'] = tk.BooleanVar(value=True); v['pitw'] = tk.StringVar(value='7'); v['secs'] = tk.BooleanVar(value=True); v['camfix'] = tk.BooleanVar(value=True); v['camh'] = tk.StringVar(value='0'); v['verify'] = tk.BooleanVar(value=True)
         self.inputs = []
 
         self.nb = ttk.Notebook(self); self.nb.grid(row=0, column=0, sticky='nsew')
-        t1 = ttk.Frame(self.nb, padding=10); t2 = ttk.Frame(self.nb, padding=10)
-        self.nb.add(t1, text='Convert'); self.nb.add(t2, text='Track details')
-        self._build_convert(t1); self._build_details(t2)
+        t1 = ttk.Frame(self.nb, padding=10); t2 = ttk.Frame(self.nb, padding=10); t3 = ttk.Frame(self.nb, padding=10)
+        self.nb.add(t1, text='Convert'); self.nb.add(t3, text='AI, pits & cameras'); self.nb.add(t2, text='Track details')
+        self._build_convert(t1); self._build_extras(t3); self._build_details(t2)
 
         self.bar = ttk.Progressbar(self, mode='indeterminate'); self.bar.grid(row=1, column=0, sticky='ew', pady=(8, 0))
         f = ttk.Frame(self); f.grid(row=2, column=0, sticky='ew', pady=(8, 0)); f.columnconfigure(0, weight=1)
@@ -93,23 +94,45 @@ class App(ttk.Frame):
         self.l_result = ttk.Label(g, text='', justify='left'); self.l_result.grid(row=2, column=0, columnspan=3, sticky='w', pady=(6, 0))
         self._wrap(g, self.l_result)
 
-        g = ttk.LabelFrame(tab, text='Options', padding=8); g.grid(row=2, column=0, sticky='ew', pady=(8, 0)); g.columnconfigure(1, weight=1)
+        g = ttk.LabelFrame(tab, text='Options', padding=8); g.grid(row=2, column=0, sticky='ew', pady=(8, 0)); g.columnconfigure(3, weight=1)
         ttk.Label(g, text='Spawn height above road (m):').grid(row=0, column=0, sticky='w', padx=(0, 8))
         self.s_spawn = self._reg(ttk.Spinbox(g, from_=0.0, to=5.0, increment=0.5, width=6, textvariable=v['spawn'], format='%.1f')); self.s_spawn.grid(row=0, column=1, sticky='w')
-        ttk.Label(g, text='Hotlap start before finish line (m):').grid(row=1, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
-        self.s_hot = self._reg(ttk.Spinbox(g, from_=0, to=500, increment=10, width=6, textvariable=v['hotlap'], format='%.0f')); self.s_hot.grid(row=1, column=1, sticky='w', pady=(6, 0))
-        ttk.Label(g, text='Back faces of two-sided materials:').grid(row=2, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
-        self.c_dbl = self._reg(ttk.Combobox(g, textvariable=v['dbl'], values=[d[0] for d in DOUBLE_SIDED], state='readonly', width=42)); self.c_dbl.grid(row=2, column=1, sticky='w', pady=(6, 0))
-        ttk.Label(g, text='Collision walls:').grid(row=3, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
-        self.c_walls = self._reg(ttk.Combobox(g, textvariable=v['walls'], values=[w[0] for w in WALLS], state='readonly', width=42)); self.c_walls.grid(row=3, column=1, sticky='w', pady=(6, 0))
-        self._reg(ttk.Checkbutton(g, text='Treat near-vertical faces of driveable objects (kerbs, sidewalks) as walls', variable=v['steep'])).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
-        self._reg(ttk.Checkbutton(g, text='Verify the KN5 after writing', variable=v['verify'])).grid(row=5, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ttk.Label(g, text='Hotlap start before line (m):').grid(row=0, column=2, sticky='w', padx=(16, 8))
+        self.s_hot = self._reg(ttk.Spinbox(g, from_=0, to=500, increment=10, width=6, textvariable=v['hotlap'], format='%.0f')); self.s_hot.grid(row=0, column=3, sticky='w')
+        ttk.Label(g, text='Back faces of two-sided materials:').grid(row=1, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.c_dbl = self._reg(ttk.Combobox(g, textvariable=v['dbl'], values=[d[0] for d in DOUBLE_SIDED], state='readonly', width=44)); self.c_dbl.grid(row=1, column=1, columnspan=3, sticky='w', pady=(6, 0))
+        ttk.Label(g, text='Collision:').grid(row=2, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.c_walls = self._reg(ttk.Combobox(g, textvariable=v['walls'], values=[w[0] for w in WALLS], state='readonly', width=52)); self.c_walls.grid(row=2, column=1, columnspan=3, sticky='w', pady=(6, 0))
+        ttk.Label(g, text='Collision range from track (m):').grid(row=3, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.s_range = self._reg(ttk.Spinbox(g, from_=10, to=1000, increment=10, width=6, textvariable=v['range'], format='%.0f')); self.s_range.grid(row=3, column=1, sticky='w', pady=(6, 0))
+        self._reg(ttk.Checkbutton(g, text='Treat near-vertical faces of driveable objects as walls (leave off for kerbs and sidewalks)', variable=v['steep'])).grid(row=4, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        self._reg(ttk.Checkbutton(g, text='Verify the KN5 after writing', variable=v['verify'])).grid(row=5, column=0, columnspan=4, sticky='w', pady=(4, 0))
 
         g = ttk.LabelFrame(tab, text='Log', padding=6); g.grid(row=3, column=0, sticky='nsew', pady=(8, 0)); g.columnconfigure(0, weight=1); g.rowconfigure(0, weight=1)
         fixed = ('Consolas', 9) if 'Consolas' in tkfont.families() else 'TkFixedFont'
         self.log = tk.Text(g, height=6, wrap='word', state='disabled', font=fixed)
         sb = ttk.Scrollbar(g, orient='vertical', command=self.log.yview); self.log.configure(yscrollcommand=sb.set)
         self.log.grid(row=0, column=0, sticky='nsew'); sb.grid(row=0, column=1, sticky='ns')
+
+    def _build_extras(self, tab):
+        tab.columnconfigure(0, weight=1); v = self.v
+        g = ttk.LabelFrame(tab, text='AI lines', padding=8); g.grid(row=0, column=0, sticky='ew'); g.columnconfigure(1, weight=1)
+        self._reg(ttk.Checkbutton(g, text='Generate the AI lines (fast_lane.ai, pit_lane.ai, ideal_line.ai) from the racing line', variable=v['ai'])).grid(row=0, column=0, columnspan=2, sticky='w')
+        ttk.Label(g, text='Point spacing (m):').grid(row=1, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.s_aisp = self._reg(ttk.Spinbox(g, from_=1.0, to=10.0, increment=0.5, width=6, textvariable=v['aisp'], format='%.1f')); self.s_aisp.grid(row=1, column=1, sticky='w', pady=(6, 0))
+        l = ttk.Label(g, justify='left', text='AC uses the AI line for AI cars, for the replay camera switching and for the sector positions. A line you record in-game replaces it.')
+        l.grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0)); self._wrap(g, l)
+        g = ttk.LabelFrame(tab, text='Pit lane', padding=8); g.grid(row=1, column=0, sticky='ew', pady=(8, 0)); g.columnconfigure(1, weight=1)
+        self._reg(ttk.Checkbutton(g, text='Mark the pit lane road (speed limiter zone between the pit-in and pit-out lines)', variable=v['pit'])).grid(row=0, column=0, columnspan=2, sticky='w')
+        ttk.Label(g, text='Pit lane road width (m):').grid(row=1, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.s_pitw = self._reg(ttk.Spinbox(g, from_=2.0, to=20.0, increment=1.0, width=6, textvariable=v['pitw'], format='%.0f')); self.s_pitw.grid(row=1, column=1, sticky='w', pady=(6, 0))
+        g = ttk.LabelFrame(tab, text='Trackside cameras', padding=8); g.grid(row=2, column=0, sticky='ew', pady=(8, 0)); g.columnconfigure(1, weight=1)
+        self._reg(ttk.Checkbutton(g, text='Convert trackside cameras', variable=v['cams'])).grid(row=0, column=0, columnspan=2, sticky='w')
+        self._reg(ttk.Checkbutton(g, text='Lift cameras that are below the ground', variable=v['camfix'])).grid(row=1, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ttk.Label(g, text='Raise cameras by (m):').grid(row=2, column=0, sticky='w', padx=(0, 8), pady=(6, 0))
+        self.s_camh = self._reg(ttk.Spinbox(g, from_=-5.0, to=50.0, increment=0.5, width=6, textvariable=v['camh'], format='%.1f')); self.s_camh.grid(row=2, column=1, sticky='w', pady=(6, 0))
+        g = ttk.LabelFrame(tab, text='Sectors', padding=8); g.grid(row=3, column=0, sticky='ew', pady=(8, 0))
+        self._reg(ttk.Checkbutton(g, text='Convert the sector gates (sections.ini)', variable=v['secs'])).grid(row=0, column=0, sticky='w')
 
     def _build_details(self, tab):
         tab.columnconfigure(0, weight=1)
@@ -270,6 +293,22 @@ class App(ttk.Frame):
             if not 0 <= hot <= 1000: raise ValueError
         except ValueError:
             self._warn('The hotlap start distance must be a number between 0 and 1000 metres.', self.s_hot); return
+        try:
+            crange = float(v['range'].get().replace(',', '.'))
+            if not 10 <= crange <= 2000: raise ValueError
+        except ValueError:
+            self._warn('The collision range must be a number between 10 and 2000 metres.', self.s_range); return
+        try:
+            aisp = float(v['aisp'].get().replace(',', '.'))
+            pitw = float(v['pitw'].get().replace(',', '.'))
+            if not (1 <= aisp <= 10 and 2 <= pitw <= 20): raise ValueError
+        except ValueError:
+            self._warn('The AI point spacing must be 1-10 m and the pit lane road width 2-20 m.', tab=1); return
+        try:
+            camh = float(v['camh'].get().replace(',', '.'))
+            if not -5 <= camh <= 50: raise ValueError
+        except ValueError:
+            self._warn('The camera height offset must be a number between -5 and 50 metres.', self.s_camh, tab=1); return
         for which in ('preview', 'outline'):
             p = v[which].get().strip()
             if p and not png_size(p):
@@ -283,7 +322,7 @@ class App(ttk.Frame):
         opts = btb2ac.make_options(
             src, out=out, name=name, title=v['title'].get().strip() or None, author=v['author'].get().strip(),
             spawn_height=spawn, hotlap_distance=hot, double_sided=dict(DOUBLE_SIDED)[v['dbl'].get()],
-            walls=dict(WALLS)[v['walls'].get()], steep_to_wall=bool(v['steep'].get()), verify=bool(v['verify'].get()),
+            walls=dict(WALLS)[v['walls'].get()], collision_range=crange, ai_lines=bool(v['ai'].get()), ai_spacing=aisp, pit_limiter=bool(v['pit'].get()), pit_width=pitw, cameras=bool(v['cams'].get()), camera_fix=bool(v['camfix'].get()), sections=bool(v['secs'].get()), camera_height=camh, steep_to_wall=bool(v['steep'].get()), verify=bool(v['verify'].get()),
             description=self.t_desc.get('1.0', 'end').strip(), tags=v['tags'].get().strip(), country=v['country'].get().strip(),
             city=v['city'].get().strip(), lat=v['lat'].get().strip(), lon=v['lon'].get().strip(),
             run='' if run == RUN_CHOICES[0] else run, length=v['length'].get().strip(), width=v['width'].get().strip(),
@@ -341,7 +380,7 @@ def main():
     style = ttk.Style(root)
     if 'vista' in style.theme_names():
         style.theme_use('vista')                               # native Windows look
-    App(root); root.minsize(700, 780); root.geometry('760x850')
+    App(root); root.minsize(700, 780); root.geometry('760x840')
     root.mainloop()
 
 

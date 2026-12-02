@@ -11,7 +11,7 @@ from array import array
 from collections import defaultdict, Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rf1gmt, kn5
+import ailine, cameras, collision, rf1gmt, kn5
 
 CELL = 250.0            # metres: spatial grouping cell for merged meshes
 MAX_VERTS = 60000       # KN5 meshes use 16-bit indices
@@ -29,6 +29,7 @@ SURFACES = {   # shaped like the stock AC defaults; starting values only - tune 
     'ROAD':   dict(_S),
     'GRASS':  dict(_S, FRICTION=0.6, WAV='grass.wav', IS_VALID_TRACK=0, BLACK_FLAG_TIME=10, SIN_HEIGHT=0.03, SIN_LENGTH=0.5,
                    VIBRATION_GAIN=0.2, VIBRATION_LENGTH=0.6),
+    'PIT':    dict(_S, IS_PITLANE=1),
     'RUMBLE': dict(_S, FRICTION=0.95, WAV='kerb.wav', WAV_PITCH=1.3, FF_EFFECT=1, VIBRATION_GAIN=0.8, VIBRATION_LENGTH=0.7),
     'GRAVEL': dict(_S, FRICTION=0.83, DAMPING=0.15, DIRT_ADDITIVE=1, IS_VALID_TRACK=0),
     'SAND':   dict(_S, FRICTION=0.7, DAMPING=0.3, DIRT_ADDITIVE=1, IS_VALID_TRACK=0, BLACK_FLAG_TIME=10),
@@ -126,11 +127,16 @@ def parse_aiw(text):
             re.findall(r'GridIndex=(\d+)\s*\nPos=\(([^)]*)\)\s*\nOri=\(([^)]*)\)', section('GRID'))]
     pits = [(int(i), vec(p), vec(o)) for i, p, o in
             re.findall(r'TeamIndex=(\d+)\s*\nPitPos=\(([^)]*)\)\s*\nPitOri=\(([^)]*)\)', section('PITS'))]
-    wps, widths, pitwps = [], [], []
+    wps, widths, pitwps, wpinfo = [], [], [], []
     body = text[text.find('[Waypoint]'):] if '[Waypoint]' in text else ''
     for blk in re.split(r'\nwp_pos=', body)[1:]:
         br = re.search(r'wp_branchID=\((\d+)\)', blk)
         p = re.match(r'\(([^)]*)\)', blk)
+        if p:
+            ptr, wd = re.search(r'WP_PTRS=\(([^)]*)\)', blk), re.search(r'wp_width=\(([^)]*)\)', blk)
+            wpinfo.append(dict(i=len(wpinfo), branch=int(br.group(1)) if br else 0, pos=vec(p.group(1)),
+                               ptrs=[int(float(x)) for x in ptr.group(1).split(',')] if ptr else [],
+                               width=vec(wd.group(1))[:2] if wd else (3.0, 3.0)))
         if p and br and br.group(1) == '1':
             pitwps.append(vec(p.group(1)))
         if br and br.group(1) != '0':
@@ -140,7 +146,8 @@ def parse_aiw(text):
             w = re.search(r'wp_width=\(([^)]*)\)', blk)
             if w: widths.append(vec(w.group(1))[:2])
     m = re.search(r'lap_length=([\d.]+)', text)
-    return dict(grid=sorted(grid), pits=sorted(pits), wps=wps, pitwps=pitwps, widths=widths, lap=float(m.group(1)) if m else 0.0)
+    sectors = [float(x) for x in re.findall(r'sector_\d_length=([\d.]+)', text)]
+    return dict(wpinfo=wpinfo, sectors=sectors, grid=sorted(grid), pits=sorted(pits), wps=wps, pitwps=pitwps, widths=widths, lap=float(m.group(1)) if m else 0.0)
 
 
 def calibrate_heading(grid, wps):
@@ -253,7 +260,7 @@ class MatLib:
         return self.keys[key], mode, two
 
 
-GROUND = ('ROAD', 'RUMBLE', 'GRASS', 'GRAVEL', 'SAND')
+GROUND = ('ROAD', 'PIT', 'RUMBLE', 'GRASS', 'GRAVEL', 'SAND')
 
 
 class Nearest:
@@ -429,6 +436,102 @@ def put_png(src, dst):
         f.write(data)
 
 
+def ground_height_fn(groups, cell=20.0):
+    """Height of the driveable surface under (x, z) in rF1 space (highest hit) or None."""
+    G = defaultdict(list)
+    for (key, mi, c_), items in groups.items():
+        if key not in GROUND:
+            continue
+        for mesh, flip in items:
+            P, I = mesh.pos, mesh.idx
+            for k in range(0, len(I) - 2, 3):
+                v = tuple(tuple(P[3 * i:3 * i + 3]) for i in I[k:k + 3])
+                xs, zs = [q[0] for q in v], [q[2] for q in v]
+                for cx in range(int(min(xs) // cell), int(max(xs) // cell) + 1):
+                    for cz in range(int(min(zs) // cell), int(max(zs) // cell) + 1):
+                        G[(cx, cz)].append(v)
+
+    def fn(x, z):
+        best = None
+        for a_, b_, c in G.get((int(x // cell), int(z // cell)), ()):
+            d = (b_[2] - c[2]) * (a_[0] - c[0]) + (c[0] - b_[0]) * (a_[2] - c[2])
+            if abs(d) < 1e-9:
+                continue
+            l1 = ((b_[2] - c[2]) * (x - c[0]) + (c[0] - b_[0]) * (z - c[2])) / d
+            l2 = ((c[2] - a_[2]) * (x - c[0]) + (a_[0] - c[0]) * (z - c[2])) / d
+            if min(l1, l2, 1 - l1 - l2) >= -1e-6:
+                y = l1 * a_[1] + l2 * b_[1] + (1 - l1 - l2) * c[1]
+                if best is None or y > best:
+                    best = y
+        return best
+    return fn
+
+
+def make_pit_test(aiw, gates, width, zone='gates'):
+    """f(tri) -> True for road triangles (three (x, y, z) vertices, rF1 space) that form the pit lane: they lie under the pit lane path between the
+    xpitin / xpitout gates but not under the racing line (plus nearby road that is closer to the pit lane than to the racing line)."""
+    pit = sorted((w for w in aiw['wpinfo'] if w['branch'] == 1), key=lambda w: w['i'])
+    if len(pit) < 3:
+        return None
+    if zone == 'gates' and 'xpitin' in gates and 'xpitout' in gates:
+        near = lambda g: min(range(len(pit)), key=lambda k: (pit[k]['pos'][0] - g[0]) ** 2 + (pit[k]['pos'][2] - g[1]) ** 2)
+        i0, i1 = sorted((near(gates['xpitin']), near(gates['xpitout'])))
+        pit = pit[i0:i1 + 1]
+    corridor, main = [w['pos'] for w in pit], aiw['wps']
+    x0, x1 = min(p[0] for p in corridor) - width, max(p[0] for p in corridor) + width
+    z0, z1 = min(p[2] for p in corridor) - width, max(p[2] for p in corridor) + width
+    CELL_ = 15.0
+
+    def grid(poly, offsets):
+        g = defaultdict(list)
+        for a_, b_ in zip(poly, poly[1:]):
+            dx, dz = b_[0] - a_[0], b_[2] - a_[2]; l = math.hypot(dx, dz) or 1e-9
+            for k in range(max(1, int(l))):
+                t = k / max(1, int(l))
+                for off in offsets:
+                    x, z = a_[0] + dx * t - dz / l * off, a_[2] + dz * t + dx / l * off
+                    g[(int(x // CELL_), int(z // CELL_))].append((x, z))
+        return g
+    pit_g, main_g = grid(corridor, (-2.0, 0.0, 2.0)), grid(main, (0.0,))
+
+    def inside(tri, g):
+        a_, b_, c = tri
+        xs, zs = (a_[0], b_[0], c[0]), (a_[2], b_[2], c[2])
+        d = (b_[2] - c[2]) * (a_[0] - c[0]) + (c[0] - b_[0]) * (a_[2] - c[2])
+        if abs(d) < 1e-9:
+            return False
+        for cx in range(int(min(xs) // CELL_), int(max(xs) // CELL_) + 1):
+            for cz in range(int(min(zs) // CELL_), int(max(zs) // CELL_) + 1):
+                for x, z in g.get((cx, cz), ()):
+                    l1 = ((b_[2] - c[2]) * (x - c[0]) + (c[0] - b_[0]) * (z - c[2])) / d
+                    l2 = ((c[2] - a_[2]) * (x - c[0]) + (a_[0] - c[0]) * (z - c[2])) / d
+                    if min(l1, l2, 1 - l1 - l2) >= 0:
+                        return True
+        return False
+
+    def dist(poly, x, z):
+        best = 1e18
+        for a_, b_ in zip(poly, poly[1:]):
+            dx, dz = b_[0] - a_[0], b_[2] - a_[2]; l2 = dx * dx + dz * dz or 1e-9
+            t = max(0.0, min(1.0, ((x - a_[0]) * dx + (z - a_[2]) * dz) / l2))
+            best = min(best, (x - a_[0] - t * dx) ** 2 + (z - a_[2] - t * dz) ** 2)
+        return math.sqrt(best)
+
+    def test(tri):
+        cx, cz = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, (tri[0][2] + tri[1][2] + tri[2][2]) / 3
+        if not (x0 - 10 <= cx <= x1 + 10 and z0 - 10 <= cz <= z1 + 10):
+            return False
+        if zone == 'full' and dist(main, cx, cz) < 4.5:
+            return False                                   # entry/exit lanes: stay clear of the racing line's own track width
+        if inside(tri, main_g):
+            return False                                   # never limit the speed on the racing line
+        if inside(tri, pit_g):
+            return True
+        d = dist(corridor, cx, cz)
+        return d <= width and d < dist(main, cx, cz) - 0.5
+    return test
+
+
 def default_track_id(folder_name):
     return re.sub(r'[^a-z0-9_]+', '_', folder_name.lower()).strip('_') or 'track'
 
@@ -458,7 +561,7 @@ def peek_export(src):
 def make_options(src, **kw):
     import argparse as _ap
     d = dict(src=src, out=None, name=None, title=None, author='', spawn_height=1.0, hotlap_distance=30.0, double_sided='alpha',
-             walls='face', steep_to_wall=True, verify=False, description='', tags='circuit', country='', city='', lat='', lon='',
+             walls='proxy', collision_range=120.0, steep_to_wall=False, ai_lines=True, ai_spacing=2.5, pit_limiter=True, pit_width=7.0, pit_zone='gates', sections=True, cameras=True, camera_fix=True, camera_height=0.0, verify=False, description='', tags='circuit', country='', city='', lat='', lon='',
              run='', length='', width='', pitboxes='', preview=None, outline=None)
     d.update(kw)
     return _ap.Namespace(**d)
@@ -502,7 +605,16 @@ def _convert(a):
     gmt_index = {f.lower(): os.path.join(layout, f) for f in os.listdir(layout) if f.lower().endswith('.gmt')}
     lib = MatLib([layout, root], warn)
     groups = defaultdict(list); special = {}
-    nearest = Nearest(aiw['wps'] + aiw['pitwps'])
+    pit_test = None
+    if a.pit_limiter and aiw['wpinfo']:
+        gates_ = {}
+        for it_ in inst:
+            if it_['mesh'] and re.fullmatch(r'xpit(in|out)', it_['name'], re.I) and it_['mesh'].lower() in gmt_index:
+                g_ = rf1gmt.load(gmt_index[it_['mesh'].lower()])
+                if g_.meshes and g_.meshes[0].pos:
+                    P_ = g_.meshes[0].pos; gates_[it_['name'].lower()] = (sum(P_[0::3]) / (len(P_) // 3), sum(P_[2::3]) / (len(P_) // 3))
+        pit_test = make_pit_test(aiw, gates_, a.pit_width, a.pit_zone)
+    nearest = Nearest(aiw['wps'] + aiw['pitwps']); proxy_tris, proxy_stat = [], Counter()
     stats = Counter(); prefix_map = Counter()
     for it in inst:
         if not it['mesh'] or SKIP.match(it['name']):
@@ -528,14 +640,21 @@ def _convert(a):
             gm = g.materials[mesh.material]
             mi, mode, two = lib.get(gm)
             key = None
+            want_proxy = False
             if phys_kind == 'COLL':
-                key = 'WALL'
+                if a.walls == 'proxy':
+                    want_proxy = True
+                else:
+                    key = 'WALL'
             elif phys_kind == 'HAT':
                 key = surface_for(gm.name, rules)
                 if key is None:
                     key = 'GRASS'; warn(f'material "{gm.name}" not in TDF -> GRASS')
                 prefix_map[(gm.name[:4].lower(), key)] += 1
             mesh.src = it['name']
+            if want_proxy:
+                tr_, st_ = collision.wall_triangles(mesh, nearest, a.collision_range)
+                proxy_tris.extend(t_ + (it['name'],) for t_ in tr_); proxy_stat.update(st_)
             parts = [(key, mesh)]
             if a.steep_to_wall and key in GROUND:
                 flat, steep = split_steep(mesh)
@@ -544,14 +663,31 @@ def _convert(a):
                     parts = ([(key, rf1gmt.GmtMesh(mesh.pos, mesh.nrm, mesh.uv, flat, mesh.material))] if flat else []) + \
                             [('WALL', rf1gmt.GmtMesh(mesh.pos, mesh.nrm, mesh.uv, steep, mesh.material))]
                     for _, pm in parts: pm.src = it['name']
+            if pit_test is not None:
+                newparts = []
+                for pkey, pm in parts:
+                    if pkey == 'ROAD':
+                        pit_i, rest_i, P_, I_ = array('H'), array('H'), pm.pos, pm.idx
+                        for k_ in range(0, len(I_) - 2, 3):
+                            tri_ = tuple(tuple(P_[3 * i_:3 * i_ + 3]) for i_ in I_[k_:k_ + 3])
+                            (pit_i if pit_test(tri_) else rest_i).extend(I_[k_:k_ + 3])
+                        if pit_i:
+                            stats['pit lane triangles'] += len(pit_i) // 3
+                            for kk_, ii_ in (('PIT', pit_i), ('ROAD', rest_i)):
+                                if ii_:
+                                    q_ = rf1gmt.GmtMesh(pm.pos, pm.nrm, pm.uv, ii_, pm.material); q_.src = it['name']; newparts.append((kk_, q_))
+                            continue
+                    newparts.append((pkey, pm))
+                parts = newparts
             for pkey, pm in parts:
                 xs, zs = pm.pos[0::3], pm.pos[2::3]
                 cell = (int(math.floor((min(xs) + max(xs)) / 2 / CELL)), int(math.floor((min(zs) + max(zs)) / 2 / CELL)))
                 lst = groups[(pkey, mi, cell)]
                 if pkey == 'WALL':
-                    if a.walls == 'double':
+                    wmode = 'face' if a.walls == 'proxy' else a.walls
+                    if wmode == 'double':
                         lst += [(pm, False), (pm, True)]; stats['walls doubled'] += 1
-                    elif a.walls == 'face' and wall_faces_away(pm, nearest):
+                    elif wmode == 'face' and wall_faces_away(pm, nearest):
                         lst.append((pm, True)); stats['walls flipped'] += 1
                     else:
                         lst.append((pm, False))
@@ -585,6 +721,22 @@ def _convert(a):
             if nv + n > MAX_VERTS: flush()
             chunk.append((mesh, flip)); nv += n
         flush()
+    if proxy_tris:
+        kept = collision.dedupe(proxy_tris)
+        col_mi = len(lib.mats)
+        lib.mats.append(kn5.Material('collision', 'ksPerPixel', 0, False, 0, {'ksAmbient': 0.4, 'ksDiffuse': 0.4, 'ksSpecular': 0.0,
+                                                                              'ksSpecularEXP': 1.0, 'ksEmissive': (0.0, 0.0, 0.0)}, []))
+        okf = 0
+        for mesh_, srcs in collision.to_meshes(kept, CELL, MAX_VERTS // 3):
+            V, I = assemble([(mesh_, False)])
+            g_, b_ = winding_ok(V, I); okf += g_; good += g_; bad += b_
+            counters['WALL'] += 1; nm = f"{counters['WALL']}WALL"
+            nodes.append(kn5.MeshNode(nm, V, I, col_mi, cast_shadows=False, transparent=False, renderable=False))
+            nodemap.append((nm, 'collision (hidden)', len(I) // 3, srcs[:8])); phys_stats['WALL (hidden collision)'] += len(I) // 3
+        log(f'collision walls: {len(kept)} triangles kept of {len(proxy_tris)} candidates ({len(proxy_tris) - len(kept)} overlapping duplicates removed); '
+            + ', '.join(f'{k} {v}' for k, v in sorted(proxy_stat.items())))
+    if pit_test is not None:
+        log(f"pit lane: {stats['pit lane triangles']} road triangles marked PIT (IS_PITLANE=1 speed limiter zone between the xpitin and xpitout gates)")
     log(f'{len(nodes)} mesh nodes, triangles by class: {dict(phys_stats)}')
     log('materials:', dict(Counter(('opaque' if m.shader == 'ksPerPixel' else 'cutout' if m.shader == 'ksPerPixelAT' else 'blend') for m in lib.mats)),
         '| back faces added:', stats['two-sided duplicated'], '| walls flipped to face the track:', stats['walls flipped'],
@@ -665,8 +817,45 @@ def _convert(a):
         f.write('# KN5 node -> material, triangles, source objects (first 8)\n')
         for nm_, mt_, nt_, srcs in nodemap:
             f.write(f'{nm_}\t{mt_}\t{nt_}\t{", ".join(srcs)}\n')
+    if a.sections and aiw['wps']:
+        gates_ = []
+        for k_ in sorted((k for k in special if re.fullmatch(r'xsector\d+', k)), key=lambda k: int(k[7:])):
+            P_ = special[k_].meshes[0].pos if special[k_].meshes else None
+            if P_:
+                gates_.append((sum(P_[0::3]) / (len(P_) // 3), sum(P_[2::3]) / (len(P_) // 3)))
+        if gates_:
+            fr_, total_ = cameras.line_fractions(aiw['wps'], gate_c, gates_)
+            if len(set(round(f_, 4) for f_ in fr_)) == len(fr_) and all(0.005 < f_ < 0.995 for f_ in fr_):
+                with open(os.path.join(out, 'data', 'sections.ini'), 'w') as f:
+                    f.write(cameras.sections_ini(fr_))
+                log(f'sectors: {len(fr_) + 1} sectors written to data/sections.ini, splits at '
+                    + ', '.join(f'{f_ * total_:.0f} m' for f_ in sorted(fr_)) + (f" (AIW sector lengths: {', '.join(f'{x:.0f}' for x in aiw['sectors'])} m)" if aiw['sectors'] else ''))
+            else:
+                warn('sector gates found but their positions along the racing line look wrong - sections.ini not written')
+        else:
+            warn('no xsector gates found - no sectors written')
+    if a.ai_lines and aiw['wpinfo']:
+        res_ = ailine.generate(aiw, gate_c, out, a.ai_spacing)
+        if res_:
+            log(f"AI line: {res_['points']} points over {res_['length']:.0f} m (estimated lap {res_['lap_s'] // 60:.0f}:{res_['lap_s'] % 60:04.1f}), "
+                f"written to ai/fast_lane.ai + data/ideal_line.ai" + (f"; pit lane: {res_['pit_points']} points ({res_['pit_length']:.0f} m) in ai/pit_lane.ai" if res_['pit_points'] else '; no pit lane path found'))
+        else:
+            warn('AI line skipped: no racing line in the AIW')
+    cam_p = os.path.join(layout, base + '.cam')
+    if a.cameras and os.path.exists(cam_p):
+        cams_ = cameras.parse_cam(read_text(cam_p))
+        if cams_ and aiw['wps']:
+            ini_, notes_ = cameras.build_ini(cams_, aiw['wps'], gate_c, a.camera_height, set_name='TV 1',
+                                            ground=ground_height_fn(groups) if a.camera_fix else None, fix_underground=a.camera_fix)
+            with open(os.path.join(out, 'data', 'cameras.ini'), 'w') as f:
+                f.write(ini_)
+            log(f"cameras: {len(cams_)} trackside cameras ({sum(1 for c_ in cams_ if c_['kind'] == 'staticcam')} static, "
+                f"{sum(1 for c_ in cams_ if c_['kind'] == 'trackingcam')} tracking) written to data/cameras.ini")
+            for n_ in notes_: warn('camera: ' + n_)
+        elif cams_:
+            warn('cameras skipped: no racing line in the AIW to place them on the track')
     open(os.path.join(out, 'models.ini'), 'w').write(f'[MODEL_0]\nFILE={name}.kn5\nPOSITION=0,0,0\n')
-    used = sorted({n_.name.lstrip('0123456789') for n_ in nodes if re.match(r'^\d+[A-Z]+$', n_.name)} | {'WALL', 'ROAD'})
+    used = sorted(({n_.name.lstrip('0123456789') for n_ in nodes if re.match(r'^\d+[A-Z]+$', n_.name)} | {'ROAD'}) - {'WALL'})
     with open(os.path.join(out, 'data', 'surfaces.ini'), 'w') as f:
         f.write('; generated by btb2ac - starting values, adjust to taste\n')
         for i, k in enumerate(sorted(used, key=lambda k: list(SURFACES).index(k))):
@@ -719,11 +908,24 @@ if __name__ == '__main__':
                     help='duplicate back faces of two-sided materials (default: only alpha-tested ones, e.g. fences/trees)')
     ap.add_argument('--verify', action='store_true', help='re-read the KN5 after writing and check its structure')
     ap.add_argument('--hotlap-distance', type=float, default=30.0, help='metres before the finish line for AC_HOTLAP_START_0 (default 30)')
-    ap.add_argument('--walls', choices=('face', 'double', 'none'), default='face',
-                    help='collision walls: face = flip single-sided walls so they face the track (default), '
-                         'double = add reversed copies, none = as exported')
-    ap.add_argument('--keep-steep-ground', dest='steep_to_wall', action='store_false',
-                    help='keep near-vertical faces of driveable objects as ROAD/RUMBLE instead of WALL')
+    ap.add_argument('--walls', choices=('proxy', 'face', 'double', 'none'), default='proxy',
+                    help='collision: proxy = simplified hidden collision walls (default); face / double / none = use the objects '
+                         'themselves, flipped to face the track / with reversed copies / as exported')
+    ap.add_argument('--collision-range', type=float, default=120.0,
+                    help='proxy mode: only objects within this many metres of the racing line / pit lane get collision (default 120)')
+    ap.add_argument('--steep-faces-as-walls', dest='steep_to_wall', action='store_true',
+                    help='turn near-vertical faces of driveable objects into WALL (default: off, so kerbs and sidewalks stay driveable)')
+    ap.add_argument('--keep-steep-ground', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--no-sections', dest='sections', action='store_false', help='do not write data/sections.ini from the sector gates')
+    ap.add_argument('--no-ai', dest='ai_lines', action='store_false', help='do not generate ai/fast_lane.ai, ai/pit_lane.ai and data/ideal_line.ai')
+    ap.add_argument('--ai-spacing', type=float, default=2.5, help='metres between AI line points (default 2.5)')
+    ap.add_argument('--no-pit-limiter', dest='pit_limiter', action='store_false', help='do not mark the pit lane road (speed limiter)')
+    ap.add_argument('--pit-zone', choices=('gates', 'full'), default='gates', help='pit limiter zone: between the xpitin/xpitout gates (default) or the whole pit lane path')
+    ap.add_argument('--pit-width', type=float, default=7.0, help='pit lane road: metres either side of the pit lane path (default 7)')
+    ap.add_argument('--no-cameras', dest='cameras', action='store_false', help='do not convert the trackside cameras (.cam)')
+    ap.add_argument('--keep-camera-heights', dest='camera_fix', action='store_false',
+                    help='do not lift cameras that the .cam file places below the ground')
+    ap.add_argument('--camera-height', type=float, default=0.0, help='raise all trackside cameras by this many metres (default 0)')
     for opt in ('description', 'country', 'city', 'lat', 'lon', 'run', 'length', 'width', 'pitboxes'):
         ap.add_argument('--' + opt, default='')
     ap.add_argument('--tags', default='circuit', help='comma separated, e.g. "circuit,italy"')
