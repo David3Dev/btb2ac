@@ -32,11 +32,6 @@ Double-click **`BTB2AC.pyw`** (or run `pythonw BTB2AC.pyw`). Choose the BTB expo
 choose where the track folder should be created, press **Convert**. It uses the native Windows controls (tkinter/ttk - no extra packages)
 and runs the conversion in the background; the log shows the same report as the command line.
 
-## Building an .exe later (not done yet)
-PyInstaller cannot cross-build, so this has to run on Windows: `pip install pyinstaller`, then
-`pyinstaller --windowed --name BTB2AC BTB2AC.pyw` (add `--onefile` for a single file). Untested so far.
-Unsigned PyInstaller .exe files are often flagged by antivirus heuristics; the folder build (without `--onefile`) is the safer choice.
-
 ## Track details tab
 The second tab edits `ui/ui_track.json` and the images: display name, author, description, tags, country, city, latitude/longitude,
 direction, length, width, pit boxes, preview image and outline image (PNG). Empty length/width/direction/pit boxes are measured from the AI line;
@@ -71,17 +66,6 @@ finish line; after recording the AI line you can fine-tune the values (the AI ap
 * `conversion_report.txt` with counts, mappings and warnings, and `node_map.txt` (KN5 node -> material, triangles, source BTB objects; hidden collision nodes are marked) for debugging
 
 ## What is still manual
-1. **AI line** - generated from the AIW racing line (see below). Record your own in-game if you want a better one; it replaces the generated file.
+1. **AI line** - generated from the AIW racing line. Record your own in-game if you want a better one; it replaces the generated file.
 2. Checking / tuning `data/surfaces.ini` (grip values, sounds) and the look of materials (everything uses `ksPerPixel`, no bump/specular maps yet).
 3. Optional extras: cameras, sectors (`sections.ini`), pit-lane surface, map.png.
-
-## Assumptions made from the sample (please report anything that looks wrong)
-* GMT layout reverse-engineered from BTB output (offsets are relative to byte 4; mesh blocks 132 bytes; streams: pos/normal/colour + 4 UV sets).
-* rF1 material flags `0x20` / `0x800` are treated as "may use alpha / two-sided"; whether a material is cut-out, blended or opaque is decided from the real alpha channel of its DDS texture (inferred, not documented).
-* Collision: only instances flagged `CollTarget` (walls, barriers, objc_, sobj_...) or `HATTarget` (ground) are physical, exactly like in rFactor. Following AC modding practice (`WALL` is the engine's built-in mesh collider; colliders must be simple, single-sided, facing the track and not overlapping), collidable objects keep their normal visual mesh and get a separate, hidden, simplified collision mesh: closed solids keep only the faces toward the driving line, open surfaces are flipped to face it, tops/bottoms are dropped, far-away objects (`--collision-range`) are skipped and overlapping duplicates are removed. `--walls face|double|none` keeps the old behaviour (using the objects themselves). Driveable objects (BTB's "driveable" flag = `HATTarget`, e.g. kerbs and sidewalks) keep their full mesh as drivable ground (ROAD/RUMBLE/GRASS from the TDF); `--steep-faces-as-walls` optionally turns their near-vertical faces into WALL (off by default - it makes kerbs behave like walls).
-* Spawn nodes: local Y up, local Z along the start direction (per AC Mods forum). The AIW yaw sign is checked against the racing line (waypoint branch 0 only - the AIW also contains pit-lane, grid and pit-box points). `AC_HOTLAP_START_0` is placed 30 m before the finish line.
-* AC KN5 v5 layout follows the open-source Blender exporter (moppius/blender-assetto-corsa-tools, GPL-3.0).
-* Not handled: animated/moveable objects, sky, RBR/Racer/DirectX exports, lights, cameras.
-
-## If AC does not load the track
-Send `Documents\Assetto Corsa\logs\log.txt` (and Content Manager's error text) - spawn-point problems and surface-key problems are the usual suspects.
