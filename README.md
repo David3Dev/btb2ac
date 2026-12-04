@@ -2,13 +2,14 @@
 
 <img width="240" height="240" alt="btb2ac" src="https://github.com/user-attachments/assets/9fddebd4-87c3-4de0-9d14-91d9d63dbc02" />
 
+
 Converts the **rFactor-tab** export of Bob's Track Builder (BTB) into a ready-to-test Assetto Corsa (AC1) track folder.
 Pure Python 3.8+, **no extra packages, no Blender, no ksEditor** - the KN5 is written directly.
 
 Input: the export folder (or a .zip of it) containing `GameData\Locations\<track>\<layout>\*.scn/.gmt/.aiw/.tdf/.gdb` + textures.
 Output (default `.\ac_tracks\<name>\`): copy that folder to `...\steamapps\common\assettocorsa\content\tracks\` (keep the folder name = kn5 name).
 
-<img width="766" height="877" alt="image" src="https://github.com/user-attachments/assets/3eb4dec2-c0b9-4f15-bb15-7b79c7babf97" />
+<img width="512" height="640" alt="image" src="https://github.com/user-attachments/assets/3eb4dec2-c0b9-4f15-bb15-7b79c7babf97" />
 
 
 | option | meaning |
