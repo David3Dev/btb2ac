@@ -1,5 +1,7 @@
 # btb2ac - Bob's Track Builder (rFactor export) -> Assetto Corsa
 
+<img width="240" height="240" alt="btb2ac" src="https://github.com/user-attachments/assets/9fddebd4-87c3-4de0-9d14-91d9d63dbc02" />
+
 Converts the **rFactor-tab** export of Bob's Track Builder (BTB) into a ready-to-test Assetto Corsa (AC1) track folder.
 Pure Python 3.8+, **no extra packages, no Blender, no ksEditor** - the KN5 is written directly.
 
