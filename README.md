@@ -12,6 +12,9 @@ python btb2ac.py "E:\Documenti\btb exports\rFactorExport" --name mottavisconti -
 Input: the export folder (or a .zip of it) containing `GameData\Locations\<track>\<layout>\*.scn/.gmt/.aiw/.tdf/.gdb` + textures.
 Output (default `.\ac_tracks\<name>\`): copy that folder to `...\steamapps\common\assettocorsa\content\tracks\` (keep the folder name = kn5 name).
 
+<img width="766" height="877" alt="image" src="https://github.com/user-attachments/assets/3eb4dec2-c0b9-4f15-bb15-7b79c7babf97" />
+
+
 | option | meaning |
 |---|---|
 | `--name` | AC track id and kn5 name (default: export folder name, lower-case) |
